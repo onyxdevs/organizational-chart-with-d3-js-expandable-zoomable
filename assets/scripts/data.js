@@ -62,6 +62,13 @@ window.data = [
         nodeImage: { url: './assets/media/logo.jpg' },
         template: templateDefault('Company name', 'Revenue: $100.000.000')
     },
+    {
+        nodeId: 'A-1',
+        parentNodeId: 'O-1',
+        isAssistant: true,
+        nodeImage: { url: './assets/media/logo.jpg' },
+        template: templateDefault('Assistant name', 'Executive assistant')
+    },
 
     {
         nodeId: '1-1',

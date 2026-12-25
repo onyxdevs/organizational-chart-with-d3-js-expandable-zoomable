@@ -98,10 +98,14 @@ function Chart() {
             treemap: null
         };
 
+        // Columns of assistants a node needs on each side
+        const assistantColumns = (d) => Math.ceil((d.assistants || []).length / 2);
+
         layouts.treemap = d3
             .tree()
             .size([calc.chartWidth, calc.chartHeight])
-            .nodeSize([calc.nodeMaxWidth + 100, calc.nodeMaxHeight + attrs.depth]);
+            .nodeSize([calc.nodeMaxWidth + 100, calc.nodeMaxHeight + attrs.depth])
+            .separation((a, b) => Math.max(a.parent === b.parent ? 1 : 2, a.assistants || b.assistants ? 2 : 1, assistantColumns(a) + assistantColumns(b)));
 
         // ******************* BEHAVIORS **********************
         const behaviors = {
@@ -119,6 +123,19 @@ function Chart() {
         root.x0 = 0;
         root.y0 = 0;
 
+        // Assistants are kept off the tree, so the layout and the counts skip them
+        root.each((d) => {
+            const assistants = (d.children || []).filter((c) => c.data.isAssistant);
+            if (!assistants.length) return;
+            assistants.forEach((a) => Object.assign(a.data, { directSubsidiaries: 0, totalSubsidiaries: 0 }));
+            d.assistants = assistants;
+            d.children = d.children.filter((c) => !c.data.isAssistant);
+            if (!d.children.length) d.children = undefined;
+        });
+        // A node opened by `expanded` keeps its _children, so look at children first
+        const showsAssistants = (p) => !!p.assistants && !!(p.children || !p._children);
+        let assistantDepths = [];
+
         const allNodes = layouts.treemap(root).descendants();
 
         allNodes.forEach((d) => {
@@ -128,8 +145,9 @@ function Chart() {
             });
         });
 
-        root.children.forEach(collapse);
-        root.children.forEach(expandSomeNodes);
+        // The root has no children left when all of them are assistants
+        (root.children || []).forEach(collapse);
+        (root.children || []).forEach(expandSomeNodes);
 
         // Add svg
         var svg = container
@@ -282,6 +300,20 @@ function Chart() {
             return path;
         }
 
+        function connector(d) {
+            const p = d.parent;
+            if (d.data.isAssistant) {
+                // down the manager's line, then across to the assistant
+                return `M ${p.x} ${p.y} L ${p.x} ${d.y} L ${d.x} ${d.y}`;
+            }
+            if (assistantDepths.includes(p.depth)) {
+                // cross the assistants' row straight down, then branch as usual
+                const below = { x: p.x, y: p.y + attrs.depth };
+                return `M ${p.x} ${p.y} L ${below.x} ${below.y} ` + diagonal(d, below);
+            }
+            return diagonal(d, p);
+        }
+
         function collapse(d) {
             if (d.children) {
                 d._children = d.children;
@@ -311,7 +343,9 @@ function Chart() {
             const treeData = layouts.treemap(root);
 
             // Get tree nodes and links
-            const nodes = treeData.descendants().map((d) => {
+            const visibleNodes = treeData.descendants();
+            const assistantNodes = visibleNodes.filter(showsAssistants).flatMap((p) => p.assistants);
+            const nodes = visibleNodes.concat(assistantNodes).map((d) => {
                 if (d.width) return d;
 
                 let imageWidth = d.data.nodeImage.width;
@@ -375,10 +409,19 @@ function Chart() {
                 });
             });
 
-            const links = treeData.descendants().slice(1);
+            const links = nodes.slice(1);
 
             // Set constant depth for each nodes
-            nodes.forEach((d) => (d.y = d.depth * attrs.depth));
+            // A level with assistants gets a row of its own above the reports
+            assistantDepths = [...new Set(visibleNodes.filter(showsAssistants).map((p) => p.depth))];
+            visibleNodes.forEach((d) => (d.y = (d.depth + assistantDepths.filter((k) => k < d.depth).length) * attrs.depth));
+            visibleNodes.filter(showsAssistants).forEach((p) =>
+                p.assistants.forEach((a, i) => {
+                    const side = i % 2 ? 1 : -1; // left, right, left...
+                    a.x = p.x + side * (40 + a.width / 2 + Math.floor(i / 2) * (a.width + 40));
+                    a.y = p.y + attrs.depth;
+                })
+            );
 
             //********************  FILTERS  ***********************
 
@@ -443,10 +486,7 @@ function Chart() {
                 });
 
             // Transition back to the parent element position
-            linkUpdate
-                .transition()
-                .duration(attrs.duration)
-                .attr('d', (d) => diagonal(d, d.parent));
+            linkUpdate.transition().duration(attrs.duration).attr('d', connector);
 
             // Remove any exiting links
             linkSelection
